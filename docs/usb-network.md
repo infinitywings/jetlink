@@ -30,7 +30,17 @@ traffic separately.
 Video and command services are separate applications. They never borrow the
 model endpoints. Both functions still share the controller, cable, bandwidth
 and lifetime. JetLink going dormant, a rebind or an unplug removes the network.
-This is an offline-tested prototype. It has no on-device performance results.
+On a parked 3X, vendor endpoint pings, authenticated status and a synthetic
+20 Hz H.264 stream worked simultaneously. The large model was idle.
+The controller and NCM device still share a cable and a USB power state.
+
+On this device the 4.9.103 kernel reported a BUG in `ncm_free_inst` when
+removing the function directory after use. A subsequent configuration waited
+on the configfs directory lock. When returning to plain USB, this branch
+unlinks the configuration entry and retains the detached function instance
+for reuse until reboot. It does not try to recover a previously wedged kernel.
+The parked upgrade path also refreshes stale USB-only modules if a new owner
+is forked by a manager started before the upgrade.
 
 ## Offline checks
 

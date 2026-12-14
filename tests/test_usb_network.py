@@ -4,7 +4,27 @@ import threading
 from unittest import mock
 
 from jetlink.comma import gadget, root, usbnet
+from jetlink.openpilot import owner as entry
 from tests import test_comma_owner
+
+
+def test_forked_owner_refreshes_a_cached_usb_only_adapter(monkeypatch):
+  import importlib
+  from types import SimpleNamespace
+  monkeypatch.delattr(gadget, 'usb_network_profile')
+  config = SimpleNamespace(adapter='previous', cwd='.', log_file=None, keys=None, params_dir='.',
+                           chestnut_ids=frozenset(), env={'JETLINK_USB_NETWORK': '1'})
+  adapter = mock.Mock()
+  adapter.owner_config.return_value = config
+  with mock.patch.object(entry.comma_owner, 'Owner') as owner, mock.patch.object(entry.signal, 'signal'), \
+       mock.patch.object(entry.comma_owner, 'logger'), mock.patch.object(gadget, 'set_logger'), \
+       mock.patch.object(entry.settings, 'Settings'), mock.patch.object(importlib, 'import_module', return_value=adapter), \
+       mock.patch.object(importlib, 'reload', side_effect=lambda module: module) as reload:
+    entry.main(SimpleNamespace(adapter='previous'))
+  assert [c.args[0] for c in reload.call_args_list] == [gadget, entry.settings, adapter]
+  assert owner.call_args.kwargs['usb_network'] is True
+  assert 'JETLINK_USB_NETWORK' not in owner.call_args.kwargs['env']
+  owner.return_value.run.assert_called_once()
 
 
 def test_configfs_profile_does_not_turn_native_into_ios(tmp_path, monkeypatch):
@@ -166,3 +186,27 @@ net_up "$1"
     assert r.returncode != 0 and 'nmcli' not in r.stdout and 'dnsmasq' not in r.stdout
   (rootdir / 'bcdDevice').write_text('0x0101')
   assert invoke().returncode != 0
+
+
+def test_unlink_ncm_without_freeing_its_configfs_instance(tmp_path):
+  config = tmp_path / 'configs/c.1'
+  functions = tmp_path / 'functions'
+  config.mkdir(parents=True)
+  for name in ('ffs.jetlink', 'ncm.usb0'):
+    (functions / name).mkdir(parents=True)
+    (config / name).symlink_to(functions / name)
+  script = root.SCRIPT.read_text().split('\ncmd=${1:-}')[0] + """
+GADGET=$PWD
+net_down() { :; }
+net_ifname() { echo usb3; }
+ip() { echo "$*"; }
+rmdir() { exit 55; }
+net_remove
+net_present
+"""
+  result = subprocess.run(['bash', '-c', script], cwd=tmp_path, text=True, capture_output=True)
+  assert result.returncode == 0, result.stderr
+  assert result.stdout.strip() == 'addr del 192.168.60.1/24 dev usb3'
+  assert (config / 'ffs.jetlink').is_symlink()
+  assert not (config / 'ncm.usb0').is_symlink()
+  assert (functions / 'ncm.usb0').is_dir()
